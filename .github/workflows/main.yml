@@ -12,26 +12,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Download Latest Release Archive / Asset
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download V2.0 Release Files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           rm -rf release_dl project_src
           mkdir -p release_dl project_src
 
-          # Download a .zip release asset if one exists; otherwise download the latest release source zipball
-          if ! gh release download --dir release_dl --pattern "*.zip" --clobber; then
-            TAG_NAME=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
-            if [ -z "$TAG_NAME" ]; then
-              echo "No release found!"
-              exit 1
-            fi
-            gh release download "$TAG_NAME" --dir release_dl --archive=zip
+          # Download attached zip or fallback to V2.0 release archive
+          if ! gh release download V2.0 --dir release_dl --pattern "*.zip" --clobber; then
+            gh release download V2.0 --dir release_dl --archive=zip
           fi
 
           ZIP_FILE=$(find release_dl -maxdepth 1 -name "*.zip" | head -n 1)
           if [ -z "$ZIP_FILE" ]; then
-            echo "No .zip file downloaded!"
+            echo "No .zip file found for release V2.0!"
             exit 1
           fi
 
@@ -85,7 +83,7 @@ jobs:
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: latest-release-debug-apk
+          name: v2.0-debug-apk
           path: |
             **/app/build/outputs/apk/debug/*.apk
             **/*.apk
