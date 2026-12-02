@@ -33,7 +33,6 @@ jobs:
           fi
 
           unzip -q "$ZIP_FILE" -d project_src
-          ls -la project_src
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -41,42 +40,62 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Prepare Project & Build Debug APK
+      - name: Install Apktool & Signing Tools
         run: |
-          GRADLE_FILE=$(find project_src -maxdepth 4 \( -name "build.gradle.kts" -o -name "build.gradle" \) | head -n 1)
+          sudo apt-get update
+          sudo apt-get install -y apktool apksigner zipalign
 
-          if [ -z "$GRADLE_FILE" ]; then
-            echo "No Gradle build file found in decompiled zip; checking jadx/source layout..."
-            ls -la project_src
-            exit 1
-          fi
+      - name: Build & Sign APK from JADX Sources
+        run: |
+          mkdir -p apk_build dist
 
-          PROJECT_DIR=$(dirname "$GRADLE_FILE")
-          echo "sdk.dir=$ANDROID_HOME" > "$PROJECT_DIR/local.properties"
-
-          touch "$PROJECT_DIR/.env.example" "$PROJECT_DIR/.env"
-          [ -d "$PROJECT_DIR/app" ] && touch "$PROJECT_DIR/app/.env.example" "$PROJECT_DIR/app/.env"
-
-          cd "$PROJECT_DIR"
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon
+          # Move resources and manifest if present
+          if [ -d "project_src/resources" ]; then
+            cp -r project_src/resources/* apk_build/
           else
-            gradle assembleDebug --no-daemon
+            cp -r project_src/* apk_build/
           fi
 
-      - name: Upload Debug APK
+          # Ensure apktool.yml exists; generate minimal if missing
+          if [ ! -f "apktool_build/apktool.yml" ]; then
+            cat << 'EOF' > apk_build/apktool.yml
+version: 2.9.3
+apkFileName: app.apk
+isFrameworkApk: false
+usesFramework:
+  ids:
+  - 1
+sdkInfo:
+  minSdkVersion: '21'
+  targetSdkVersion: '33'
+packageInfo:
+  forcedPackageId: '127'
+  renameManifestPackage: null
+versionInfo:
+  versionCode: '1'
+  versionName: '1.0'
+EOF
+          fi
+
+          # Build APK using apktool
+          apktool b apk_build -o dist/unsigned.apk
+
+          # Create debug keystore
+          keytool -genkeypair -v -keystore dist/debug.keystore \
+            -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+          # Align and sign APK
+          zipalign -p 4 dist/unsigned.apk dist/aligned.apk
+          apksigner sign --ks dist/debug.keystore \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out dist/app-signed.apk dist/aligned.apk
+
+      - name: Upload Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: v2.0-debug-apk
-          path: |
-            **/app/build/outputs/apk/debug/*.apk
-            **/*.apk
+          name: v2.0-rebuilt-apk
+          path: dist/app-signed.apk
