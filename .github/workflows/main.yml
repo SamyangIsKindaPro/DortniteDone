@@ -1,101 +1,33 @@
-name: Build APK from V2.0 Release
+name: Build and Release
 
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  build:
+  build-and-release:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Download V2.0 Release Zip
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # Replace this step with your actual compiler/build command
+      # Examples:
+      #   npm run build
+      #   cargo build --release
+      #   ./gradlew assembleRelease
+      - name: Compile release artifact
         run: |
-          rm -rf release_dl project_src
-          mkdir -p release_dl project_src
+          mkdir -p dist
+          echo "Compiled output for ${{ github.ref_name }}" > dist/app-release.txt
 
-          if ! gh release download V2.0 --dir release_dl --pattern "*.zip" --clobber; then
-            gh release download V2.0 --dir release_dl --archive=zip
-          fi
-
-          ZIP_FILE=$(find release_dl -maxdepth 1 -name "*.zip" | head -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "No .zip file found for release V2.0!"
-            exit 1
-          fi
-
-          unzip -q "$ZIP_FILE" -d project_src
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Install Apktool & Signing Tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y apktool apksigner zipalign
-
-      - name: Build & Sign APK from JADX Sources
-        run: |
-          mkdir -p apk_build dist
-
-          # Move resources and manifest if present
-          if [ -d "project_src/resources" ]; then
-            cp -r project_src/resources/* apk_build/
-          else
-            cp -r project_src/* apk_build/
-          fi
-
-          # Ensure apktool.yml exists; generate minimal if missing
-          if [ ! -f "apktool_build/apktool.yml" ]; then
-            cat << 'EOF' > apk_build/apktool.yml
-version: 2.9.3
-apkFileName: app.apk
-isFrameworkApk: false
-usesFramework:
-  ids:
-  - 1
-sdkInfo:
-  minSdkVersion: '21'
-  targetSdkVersion: '33'
-packageInfo:
-  forcedPackageId: '127'
-  renameManifestPackage: null
-versionInfo:
-  versionCode: '1'
-  versionName: '1.0'
-EOF
-          fi
-
-          # Build APK using apktool
-          apktool b apk_build -o dist/unsigned.apk
-
-          # Create debug keystore
-          keytool -genkeypair -v -keystore dist/debug.keystore \
-            -storepass android -keypass android \
-            -alias androiddebugkey -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-
-          # Align and sign APK
-          zipalign -p 4 dist/unsigned.apk dist/aligned.apk
-          apksigner sign --ks dist/debug.keystore \
-            --ks-key-alias androiddebugkey \
-            --ks-pass pass:android \
-            --key-pass pass:android \
-            --out dist/app-signed.apk dist/aligned.apk
-
-      - name: Upload Signed APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: v2.0-rebuilt-apk
-          path: dist/app-signed.apk
+          files: dist/*
+          generate_release_notes: true
