@@ -1,8 +1,8 @@
-name: Build APK from discordapk.zip (Ultimate)
+name: Build APK from Latest Release
 
 on:
-  push:
-    branches: [ "main" ]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -12,17 +12,30 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Download discordapk.zip from Latest Release
+      - name: Download Latest Release Archive / Asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --pattern "discordapk.zip" --clobber
+          rm -rf release_dl project_src
+          mkdir -p release_dl project_src
 
-      - name: Unzip & Prepare Project Files
-        run: |
-          rm -rf project_src
-          mkdir -p project_src
-          unzip -q discordapk.zip -d project_src
+          # Download a .zip release asset if one exists; otherwise download the latest release source zipball
+          if ! gh release download --dir release_dl --pattern "*.zip" --clobber; then
+            TAG_NAME=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+            if [ -z "$TAG_NAME" ]; then
+              echo "No release found!"
+              exit 1
+            fi
+            gh release download "$TAG_NAME" --dir release_dl --archive=zip
+          fi
+
+          ZIP_FILE=$(find release_dl -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "No .zip file downloaded!"
+            exit 1
+          fi
+
+          unzip -q "$ZIP_FILE" -d project_src
 
           # Ensure .env.example and .env exist at root of project_src and in project folders
           touch project_src/.env.example project_src/.env
@@ -72,8 +85,7 @@ jobs:
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
+          name: latest-release-debug-apk
           path: |
             **/app/build/outputs/apk/debug/*.apk
             **/*.apk
-            
